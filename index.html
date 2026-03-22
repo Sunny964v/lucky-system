@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+  <title>Lucky's System</title>
+  <meta name="theme-color" content="#020617"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-title" content="Lucky⚡"/>
+  <link rel="manifest" href="manifest.json"/>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+    body{background:#020617;color:white;font-family:'Courier New',monospace;overflow-x:hidden;}
+    input,select{font-family:'Courier New',monospace;}
+    input::placeholder{color:#475569;}
+    ::-webkit-scrollbar{width:3px;}
+    ::-webkit-scrollbar-thumb{background:#6366f1;border-radius:2px;}
+    @keyframes slideDown{from{opacity:0;transform:translateX(-50%) translateY(-12px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+    @keyframes fadeInScale{from{opacity:0;transform:translate(-50%,-50%) scale(0.8)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+    @keyframes redPulse{0%,100%{box-shadow:0 0 15px rgba(244,63,94,0.4)}50%{box-shadow:0 0 40px rgba(244,63,94,0.9)}}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useRef,useCallback}=React;
+
+const STATS=[{key:"STR",icon:"💪"},{key:"INT",icon:"🧠"},{key:"AGI",icon:"⚡"},{key:"VIT",icon:"❤️"},{key:"LUCK",icon:"🍀"}];
+const RANKS=[
+  {rank:"E",minXP:0,color:"#94a3b8",glow:"rgba(148,163,184,0.4)"},
+  {rank:"D",minXP:500,color:"#4ade80",glow:"rgba(74,222,128,0.4)"},
+  {rank:"C",minXP:1500,color:"#60a5fa",glow:"rgba(96,165,250,0.4)"},
+  {rank:"B",minXP:3500,color:"#a78bfa",glow:"rgba(167,139,250,0.4)"},
+  {rank:"A",minXP:7000,color:"#f59e0b",glow:"rgba(245,158,11,0.4)"},
+  {rank:"S",minXP:15000,color:"#f43f5e",glow:"rgba(244,63,94,0.5)"},
+];
+const MOTIVATIONS=[
+  "Aaj ka din tera hai Lucky! Uth aur conquer kar! ⚔️",
+  "Har ek quest ek step hai Rank S ki taraf! 🔥",
+  "Duniya ke saare hunters sote hain — tu jag! ⚡",
+  "Aaj ka pain kal ki power banega! 💪",
+  "System says: ARISE, Lucky! 👑",
+  "Weakness se darr nahi — weakness ko khatam kar! 🗡️",
+  "Teri destiny khud likh — aaj se shuru! 📖",
+];
+const PUNISHMENTS=[
+  "Quest miss kiya! Sharam kar Lucky!",
+  "Inactivity detected! System punishing!",
+  "Hunter status: SLACKER! Uth ja!",
+  "Dungeon penalty: laziness found!",
+];
+const DEFAULT_QUESTS=[
+  {id:1,title:"Wake up early ☀️",xp:50,stat:"VIT",done:false},
+  {id:2,title:"Workout 🏋️",xp:80,stat:"STR",done:false},
+  {id:3,title:"Study 📚",xp:100,stat:"INT",done:false},
+];
+const DEFAULT_HABITS=[
+  {id:1,title:"Pani 2L peena 💧",streak:0,doneToday:false},
+  {id:2,title:"Meditation 🧘",streak:0,doneToday:false},
+  {id:3,title:"No junk food 🚫",streak:0,doneToday:false},
+];
+
+const LS={
+  get:(k)=>{try{const v=localStorage.getItem(k);return v!==null?JSON.parse(v):null;}catch{return null;}},
+  set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}},
+};
+
+const getRank=xp=>{for(let i=RANKS.length-1;i>=0;i--)if(xp>=RANKS[i].minXP)return RANKS[i];return RANKS[0];};
+const getNextRank=xp=>{for(let i=0;i<RANKS.length;i++)if(xp<RANKS[i].minXP)return RANKS[i];return null;};
+
+function App(){
+  const[xp,setXpState]=useState(0);
+  const[stats,setStats]=useState({STR:1,INT:1,AGI:1,VIT:1,LUCK:1});
+  const[quests,setQuests]=useState(DEFAULT_QUESTS);
+  const[streak,setStreak]=useState(0);
+  const[tab,setTab]=useState("home");
+  const[moreTab,setMoreTab]=useState("sleep");
+  const[loaded,setLoaded]=useState(false);
+  const[habits,setHabits]=useState(DEFAULT_HABITS);
+  const[income,setIncome]=useState([]);
+  const[sleepLogs,setSleepLogs]=useState([]);
+  const[goals,setGoals]=useState([]);
+  const[notifCfg,setNotifCfg]=useState({morningTime:"07:00",questTime:"20:00",streakTime:"21:30",enabled:true});
+  const[toast,setToast]=useState(null);
+  const[penalty,setPenalty]=useState(null);
+  const[rankUp,setRankUp]=useState(null);
+  const[aiLoading,setAiLoading]=useState(false);
+  const[nQ,setNQ]=useState({title:"",xp:50,stat:"INT"});
+  const[nH,setNH]=useState("");
+  const[nI,setNI]=useState({amount:"",source:"",note:""});
+  const[nS,setNS]=useState({hours:"",quality:"Good"});
+  const[nG,setNG]=useState({title:"",target:"",unit:""});
+  const toastRef=useRef(null);
+  const swRef=useRef(null);
+  const prevRankRef=useRef("E");
+  const schedRef=useRef(null);
+
+  const setXp=useCallback((fn)=>{
+    setXpState(prev=>{
+      const next=Math.max(0,typeof fn==="function"?fn(prev):fn);
+      const newRank=getRank(next).rank;
+      if(loaded&&prevRankRef.current!==newRank){
+        setTimeout(()=>{setRankUp(`🎉 RANK UP! Rank ${newRank} unlock ho gaya!`);setTimeout(()=>setRankUp(null),4000);},200);
+      }
+      prevRankRef.current=newRank;
+      return next;
+    });
+  },[loaded]);
+
+  // Load
+  useEffect(()=>{
+    const d=k=>LS.get(k);
+    if(d("lx_xp")!==null){setXpState(d("lx_xp"));prevRankRef.current=getRank(d("lx_xp")).rank;}
+    if(d("lx_stats"))setStats(d("lx_stats"));
+    if(d("lx_quests"))setQuests(d("lx_quests"));
+    if(d("lx_streak"))setStreak(d("lx_streak"));
+    if(d("lx_habits"))setHabits(d("lx_habits"));
+    if(d("lx_income"))setIncome(d("lx_income"));
+    if(d("lx_sleep"))setSleepLogs(d("lx_sleep"));
+    if(d("lx_goals"))setGoals(d("lx_goals"));
+    if(d("lx_notifcfg"))setNotifCfg(d("lx_notifcfg"));
+    setLoaded(true);
+  },[]);
+
+  // Save
+  useEffect(()=>{
+    if(!loaded)return;
+    LS.set("lx_xp",xp);LS.set("lx_stats",stats);LS.set("lx_quests",quests);
+    LS.set("lx_streak",streak);LS.set("lx_habits",habits);LS.set("lx_income",income);
+    LS.set("lx_sleep",sleepLogs);LS.set("lx_goals",goals);LS.set("lx_notifcfg",notifCfg);
+  },[xp,stats,quests,streak,habits,income,sleepLogs,goals,notifCfg,loaded]);
+
+  // Service worker
+  useEffect(()=>{
+    if('serviceWorker' in navigator){
+      navigator.serviceWorker.register('/sw.js').then(r=>swRef.current=r).catch(()=>{});
+    }
+  },[]);
+
+  function showToast(msg,good=true){
+    setToast({msg,good});
+    if(toastRef.current)clearTimeout(toastRef.current);
+    toastRef.current=setTimeout(()=>setToast(null),2500);
+  }
+
+  function sendPushNotif(title,body,tag="sys"){
+    if(!('Notification' in window)||Notification.permission!=='granted')return;
+    try{
+      if(swRef.current&&swRef.current.active){
+        swRef.current.active.postMessage({type:'SCHEDULE_NOTIF',delay:200,title,body,tag});
+      } else {
+        new Notification(title,{body,tag});
+      }
+    }catch{}
+  }
+
+  function msUntil(timeStr){
+    const[h,m]=timeStr.split(':').map(Number);
+    const t=new Date();t.setHours(h,m,0,0);
+    if(t<=new Date())t.setDate(t.getDate()+1);
+    return t-new Date();
+  }
+
+  function scheduleNotifs(cfg){
+    if(schedRef.current)schedRef.current.forEach(t=>clearTimeout(t));
+    if(!cfg.enabled)return;
+    const timers=[];
+    // Morning
+    timers.push(setTimeout(()=>{
+      sendPushNotif("⚡ Lucky's System",MOTIVATIONS[Math.floor(Math.random()*MOTIVATIONS.length)],"morning");
+      scheduleNotifs(LS.get("lx_notifcfg")||cfg);
+    },msUntil(cfg.morningTime)));
+    // Quest reminder
+    timers.push(setTimeout(()=>{
+      const q=LS.get("lx_quests")||[];
+      const miss=q.filter(x=>!x.done).length;
+      if(miss>0)sendPushNotif("📜 Quest Reminder!",`Lucky, ${miss} quests incomplete! Jaldi karo! ⚔️`,"quest");
+    },msUntil(cfg.questTime)));
+    // Streak danger
+    timers.push(setTimeout(()=>{
+      const q=LS.get("lx_quests")||[];
+      const miss=q.filter(x=>!x.done).length;
+      if(miss>0)sendPushNotif("🔥 STREAK DANGER!",`Tera streak khatam hone wala hai! ${miss} quests baki hain!`,"streak");
+    },msUntil(cfg.streakTime)));
+    // Midnight penalty
+    timers.push(setTimeout(()=>{
+      const q=LS.get("lx_quests")||[];
+      const miss=q.filter(x=>!x.done).length;
+      if(miss>0){
+        sendPushNotif("🔴 PENALTY!",`${miss} quests miss kiya! -${miss*50} XP!`,"penalty");
+        triggerPenalty(miss);
+      }
+    },msUntil("23:59")));
+    schedRef.current=timers;
+  }
+
+  function triggerPenalty(missedCount){
+    const penXP=missedCount*50;
+    setXp(x=>Math.max(0,x-penXP));
+    const msg=`${PUNISHMENTS[Math.floor(Math.random()*PUNISHMENTS.length)]} — ${missedCount} quest${missedCount>1?"s":""} miss! -${penXP} XP! 🔴`;
+    setPenalty(msg);
+    setTimeout(()=>setPenalty(null),6000);
+  }
+
+  // Init notifs + penalty check on load
+  useEffect(()=>{
+    if(!loaded)return;
+    if(notifCfg.enabled&&'Notification' in window){
+      if(Notification.permission==='granted'){scheduleNotifs(notifCfg);}
+      else{Notification.requestPermission().then(p=>{if(p==='granted')scheduleNotifs(notifCfg);});}
+    }
+    // Yesterday penalty check
+    const lastDay=LS.get("lx_lastday");
+    const todayStr=new Date().toDateString();
+    if(lastDay&&lastDay!==todayStr){
+      const lastQ=LS.get("lx_lastquests");
+      if(lastQ){
+        const missed=lastQ.filter(q=>!q.done).length;
+        if(missed>0)setTimeout(()=>triggerPenalty(missed),2000);
+      }
+    }
+    LS.set("lx_lastday",todayStr);
+  },[loaded]);
+
+  useEffect(()=>{if(loaded)LS.set("lx_lastquests",quests);},[quests,loaded]);
+
+  // Actions
+  function completeQuest(id){
+    setQuests(p=>p.map(q=>{
+      if(q.id===id&&!q.done){
+        setXp(x=>x+q.xp);setStats(s=>({...s,[q.stat]:s[q.stat]+1}));
+        showToast(`+${q.xp} XP! ${q.stat} +1 ⬆️`);return{...q,done:true};
+      }return q;
+    }));
+  }
+  function addQuest(){
+    if(!nQ.title.trim())return;
+    setQuests(p=>[...p,{id:Date.now(),title:nQ.title.trim(),xp:Number(nQ.xp),stat:nQ.stat,done:false}]);
+    setNQ({title:"",xp:50,stat:"INT"});showToast("✅ Quest add!");
+  }
+  function newDay(){
+    setQuests(p=>p.map(q=>({...q,done:false})));
+    setHabits(p=>p.map(h=>({...h,doneToday:false})));
+    setStreak(s=>s+1);showToast(`🔥 New Day! Streak: ${streak+1}!`);
+  }
+  function toggleHabit(id){
+    setHabits(p=>p.map(h=>{
+      if(h.id!==id)return h;
+      if(!h.doneToday){setXp(x=>x+20);showToast("+20 XP! Habit done! 💪");}
+      return{...h,doneToday:!h.doneToday,streak:!h.doneToday?h.streak+1:Math.max(0,h.streak-1)};
+    }));
+  }
+  function addIncomeEntry(){
+    if(!nI.amount||!nI.source)return;
+    setIncome(p=>[{id:Date.now(),amount:Number(nI.amount),source:nI.source,note:nI.note,date:new Date().toLocaleDateString('en-IN')},...p]);
+    setXp(x=>x+50);setNI({amount:"",source:"",note:""});showToast("💰 Income logged! +50 XP!");
+  }
+  function addSleepLog(){
+    if(!nS.hours)return;
+    const h=Number(nS.hours);
+    const xpG=h>=7?40:h>=5?20:5;
+    setSleepLogs(p=>[{id:Date.now(),hours:h,quality:nS.quality,date:new Date().toLocaleDateString('en-IN')},...p.slice(0,29)]);
+    setXp(x=>x+xpG);if(h>=7)setStats(s=>({...s,VIT:s.VIT+1}));
+    setNS({hours:"",quality:"Good"});showToast(`😴 Sleep logged! +${xpG} XP!`);
+  }
+  function addGoal(){
+    if(!nG.title.trim()||!nG.target)return;
+    setGoals(p=>[...p,{id:Date.now(),title:nG.title.trim(),target:Number(nG.target),unit:nG.unit,current:0,done:false}]);
+    setNG({title:"",target:"",unit:""});showToast("🎯 Goal set!");
+  }
+  function updateGoal(id,val){
+    setGoals(p=>p.map(g=>{
+      if(g.id!==id)return g;
+      const cur=Math.min(Number(val)||0,g.target);
+      if(!g.done&&cur>=g.target){setXp(x=>x+200);showToast("🏆 GOAL COMPLETE! +200 XP!");}
+      return{...g,current:cur,done:cur>=g.target};
+    }));
+  }
+  async function genAIQuests(){
+    setAiLoading(true);
+    try{
+      const sStr=Object.entries(stats).map(([k,v])=>`${k}:${v}`).join(", ");
+      const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:500,messages:[{role:"user",content:`Solo Leveling AI. Player Lucky: ${sStr}, Level ${Math.floor(xp/300)+1}, Rank ${getRank(xp).rank}. Give 3 personalized daily quests. JSON array ONLY, no markdown: [{"title":"name emoji","xp":60,"stat":"STR"}]. xp:30-150. stat:STR/INT/AGI/VIT/LUCK.`}]})});
+      const d=await r.json();
+      const txt=d.content?.map(c=>c.text||"").join("").replace(/```json|```/g,"").trim();
+      const parsed=JSON.parse(txt);
+      setQuests(p=>[...p,...parsed.map((q,i)=>({id:Date.now()+i,title:q.title,xp:Math.min(Math.max(Number(q.xp),20),200),stat:STATS.find(s=>s.key===q.stat)?q.stat:"INT",done:false}))]);
+      showToast("🤖 3 AI quests add!");
+    }catch{showToast("AI error. Retry karo!",false);}
+    setAiLoading(false);
+  }
+  function saveNotifCfg(cfg){
+    setNotifCfg(cfg);LS.set("lx_notifcfg",cfg);
+    if(cfg.enabled&&'Notification' in window){
+      Notification.requestPermission().then(p=>{if(p==='granted')scheduleNotifs(cfg);});
+    }
+    showToast("🔔 Settings saved!");
+  }
+
+  // Derived
+  const level=Math.floor(xp/300)+1;
+  const xpPct=((xp%300)/300)*100;
+  const rank=getRank(xp);
+  const nextRank=getNextRank(xp);
+  const totalIncome=income.reduce((a,e)=>a+e.amount,0);
+  const doneQ=quests.filter(q=>q.done).length;
+  const avgSleep=sleepLogs.length?Math.round(sleepLogs.slice(0,7).reduce((a,s)=>a+s.hours,0)/Math.min(sleepLogs.length,7)*10)/10:0;
+
+  // Style shortcuts
+  const card={background:"rgba(15,23,42,0.9)",border:"1px solid rgba(99,102,241,0.2)",borderRadius:16,padding:16,marginBottom:14};
+  const lbl={fontSize:10,letterSpacing:3,color:"#6366f1",marginBottom:10};
+  const inp={width:"100%",padding:"10px 12px",borderRadius:10,background:"rgba(99,102,241,0.08)",border:"1px solid rgba(99,102,241,0.25)",color:"white",fontSize:13,outline:"none",fontFamily:"'Courier New',monospace"};
+  const sel={padding:"9px 10px",borderRadius:10,background:"rgba(99,102,241,0.08)",border:"1px solid rgba(99,102,241,0.25)",color:"white",fontSize:12,fontFamily:"'Courier New',monospace"};
+  const btn=(extra={})=>({padding:"10px 16px",borderRadius:10,border:"none",cursor:"pointer",background:"linear-gradient(135deg,#6366f1,#a78bfa)",color:"white",fontWeight:"bold",fontSize:13,...extra});
+  const xpBar={height:8,background:"rgba(99,102,241,0.15)",borderRadius:4,overflow:"hidden",marginTop:8};
+  const xpFill=(pct,bg)=>({height:"100%",borderRadius:4,background:bg||"linear-gradient(90deg,#6366f1,#a78bfa)",width:`${pct}%`,transition:"width 0.5s",boxShadow:"0 0 8px rgba(99,102,241,0.5)"});
+  const delBtn={padding:"4px 9px",background:"rgba(239,68,68,0.12)",border:"1px solid rgba(239,68,68,0.2)",borderRadius:7,color:"#ef4444",fontSize:11,cursor:"pointer"};
+  const navItems=[{id:"home",icon:"🏠",lbl:"HOME"},{id:"quests",icon:"📜",lbl:"QUESTS"},{id:"habits",icon:"✅",lbl:"HABITS"},{id:"income",icon:"💰",lbl:"INCOME"},{id:"more",icon:"📊",lbl:"MORE"}];
+
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(160deg,#020617 0%,#0f172a 60%,#020617 100%)",paddingBottom:80}}>
+
+      {/* TOAST */}
+      {toast&&<div style={{position:"fixed",top:20,left:"50%",transform:"translateX(-50%)",background:toast.good?"rgba(99,102,241,0.92)":"rgba(239,68,68,0.9)",color:"white",padding:"10px 22px",borderRadius:24,fontSize:13,fontWeight:"bold",zIndex:9999,whiteSpace:"nowrap",animation:"slideDown 0.3s ease",boxShadow:"0 4px 20px rgba(0,0,0,0.5)"}}>
+        {toast.msg}
+      </div>}
+
+      {/* PENALTY */}
+      {penalty&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.88)",zIndex:9998,display:"flex",alignItems:"center",justifyContent:"center"}}>
+        <div style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",background:"rgba(2,6,23,0.98)",border:"2px solid #f43f5e",borderRadius:20,padding:"28px 24px",maxWidth:290,textAlign:"center",animation:"redPulse 1.5s infinite, fadeInScale 0.4s ease",boxShadow:"0 0 60px rgba(244,63,94,0.6)"}}>
+          <div style={{fontSize:44,marginBottom:10}}>🔴</div>
+          <div style={{fontSize:13,fontWeight:"bold",color:"#f43f5e",letterSpacing:2,marginBottom:10}}>SYSTEM PENALTY</div>
+          <div style={{fontSize:12,color:"#fca5a5",lineHeight:1.8,marginBottom:16}}>{penalty}</div>
+          <button style={btn({background:"linear-gradient(135deg,#f43f5e,#f97316)"})} onClick={()=>setPenalty(null)}>Maafi Maang! 🙏</button>
+        </div>
+      </div>}
+
+      {/* RANK UP */}
+      {rankUp&&<div style={{position:"fixed",top:"40%",left:"50%",transform:"translate(-50%,-50%)",background:"rgba(2,6,23,0.97)",border:`2px solid ${rank.color}`,borderRadius:20,padding:"22px 32px",fontSize:16,fontWeight:"bold",color:rank.color,zIndex:9999,textAlign:"center",boxShadow:`0 0 50px ${rank.glow}`,animation:"fadeInScale 0.4s ease",letterSpacing:2}}>
+        {rankUp}
+      </div>}
+
+      {/* HEADER */}
+      <div style={{textAlign:"center",padding:"20px 16px 12px",borderBottom:"1px solid rgba(99,102,241,0.25)",position:"relative"}}>
+        <div style={{fontSize:9,letterSpacing:4,color:"#6366f1",marginBottom:3}}>⚡ SYSTEM INTERFACE ⚡</div>
+        <div style={{fontSize:24,fontWeight:"bold",background:`linear-gradient(90deg,${rank.color},#a78bfa)`,WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>Lucky</div>
+        <div style={{display:"inline-block",marginTop:5,padding:"2px 14px",borderRadius:20,fontSize:12,fontWeight:"bold",color:rank.color,border:`1px solid ${rank.color}`,boxShadow:`0 0 12px ${rank.glow}`}}>RANK {rank.rank}</div>
+        {streak>0&&<div style={{fontSize:11,color:"#f59e0b",marginTop:4}}>🔥 {streak} day streak</div>}
+        <div style={{position:"absolute",top:20,right:16,cursor:"pointer",fontSize:20}} onClick={()=>{setTab("more");setMoreTab("notif");}}>🔔</div>
+      </div>
+
+      <div style={{maxWidth:480,margin:"0 auto",padding:"14px 14px 0"}}>
+
+        {/* HOME */}
+        {tab==="home"&&<>
+          <div style={{...card,boxShadow:`0 0 20px ${rank.glow}`}}>
+            <div style={lbl}>⚔️ HUNTER STATUS</div>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-end"}}>
+              <div><div style={{fontSize:10,color:"#64748b"}}>LEVEL</div><div style={{fontSize:40,fontWeight:"bold",color:"#a78bfa",lineHeight:1}}>{level}</div></div>
+              <div style={{textAlign:"right",fontSize:12}}>
+                <div style={{color:rank.color,fontSize:14,fontWeight:"bold"}}>RANK {rank.rank}</div>
+                <div style={{color:"#94a3b8"}}>{xp} XP</div>
+                {nextRank&&<div style={{color:"#64748b",fontSize:11}}>{nextRank.minXP-xp} XP → {nextRank.rank}</div>}
+              </div>
+            </div>
+            <div style={xpBar}><div style={xpFill(xpPct)}/></div>
+          </div>
+
+          <div style={card}>
+            <div style={lbl}>📊 STATS</div>
+            <div style={{display:"flex",gap:8}}>
+              {STATS.map(s=>(
+                <div key={s.key} style={{flex:1,textAlign:"center",padding:"10px 4px",background:"rgba(99,102,241,0.07)",borderRadius:10,border:"1px solid rgba(99,102,241,0.15)"}}>
+                  <div style={{fontSize:16}}>{s.icon}</div>
+                  <div style={{fontWeight:"bold",color:"#a78bfa",fontSize:16}}>{stats[s.key]}</div>
+                  <div style={{fontSize:8,color:"#64748b",marginTop:2}}>{s.key}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+            {[
+              {lbl:"📜 QUESTS",val:`${doneQ}/${quests.length}`,sub:"done today",c:"#a78bfa"},
+              {lbl:"💰 INCOME",val:`₹${totalIncome.toLocaleString('en-IN')}`,sub:"total earned",c:"#4ade80"},
+              {lbl:"😴 SLEEP",val:`${avgSleep}h`,sub:"avg 7 days",c:"#60a5fa"},
+              {lbl:"🎯 GOALS",val:`${goals.filter(g=>g.done).length}/${goals.length}`,sub:"completed",c:"#f59e0b"},
+            ].map(x=>(
+              <div key={x.lbl} style={{...card,marginBottom:0,textAlign:"center"}}>
+                <div style={{fontSize:10,color:x.c,letterSpacing:2,marginBottom:6}}>{x.lbl}</div>
+                <div style={{fontSize:20,fontWeight:"bold",color:x.c}}>{x.val}</div>
+                <div style={{fontSize:10,color:"#64748b"}}>{x.sub}</div>
+              </div>
+            ))}
+          </div>
+          <button style={{...btn(),width:"100%",marginBottom:14,padding:12}} onClick={newDay}>🌅 New Day — Reset & Add Streak</button>
+        </>}
+
+        {/* QUESTS */}
+        {tab==="quests"&&<>
+          <div style={card}>
+            <div style={lbl}>📜 DAILY QUESTS</div>
+            {quests.length===0&&<div style={{textAlign:"center",color:"#475569",padding:24}}>Koi quest nahi!</div>}
+            {quests.map(q=>(
+              <div key={q.id} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 12px",borderRadius:12,marginBottom:8,border:"1px solid rgba(99,102,241,0.15)",background:q.done?"rgba(99,102,241,0.12)":"rgba(99,102,241,0.05)",opacity:q.done?0.6:1,transition:"all 0.25s"}}>
+                <div style={{width:22,height:22,borderRadius:6,border:q.done?"2px solid #6366f1":"2px solid rgba(99,102,241,0.4)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,background:q.done?"#6366f1":"none",fontSize:13,cursor:"pointer"}} onClick={()=>completeQuest(q.id)}>{q.done?"✓":""}</div>
+                <div style={{flex:1,cursor:"pointer"}} onClick={()=>completeQuest(q.id)}>
+                  <div style={{fontSize:13,textDecoration:q.done?"line-through":"none"}}>{q.title}</div>
+                  <div style={{fontSize:10,color:"#a78bfa",marginTop:2}}>+{q.xp} XP | {q.stat}</div>
+                </div>
+                <button style={delBtn} onClick={()=>setQuests(p=>p.filter(x=>x.id!==q.id))}>✕</button>
+              </div>
+            ))}
+          </div>
+          <div style={card}>
+            <div style={lbl}>➕ QUEST ADD KARO</div>
+            <input style={{...inp,marginBottom:8}} placeholder="Quest title..." value={nQ.title} onChange={e=>setNQ(p=>({...p,title:e.target.value}))}/>
+            <div style={{display:"flex",gap:8,marginBottom:10}}>
+              <input style={{...inp,flex:1}} type="number" placeholder="XP" min={10} max={300} value={nQ.xp} onChange={e=>setNQ(p=>({...p,xp:e.target.value}))}/>
+              <select style={sel} value={nQ.stat} onChange={e=>setNQ(p=>({...p,stat:e.target.value}))}>
+                {STATS.map(s=><option key={s.key} value={s.key}>{s.icon} {s.key}</option>)}
+              </select>
+            </div>
+            <div style={{display:"flex",gap:8}}>
+              <button style={{...btn(),flex:1}} onClick={addQuest}>⚡ Add Quest</button>
+              <button style={{...btn({opacity:aiLoading?0.7:1,background:"linear-gradient(135deg,#0ea5e9,#6366f1)"}),flex:1}} onClick={genAIQuests} disabled={aiLoading}>{aiLoading?"🤖 Soch raha...":"🤖 AI Quest"}</button>
+            </div>
+          </div>
+        </>}
+
+        {/* HABITS */}
+        {tab==="habits"&&<>
+          <div style={card}>
+            <div style={lbl}>✅ DAILY HABITS</div>
+            {habits.map(h=>(
+              <div key={h.id} style={{display:"flex",alignItems:"center",gap:12,padding:12,borderRadius:12,marginBottom:8,background:h.doneToday?"rgba(74,222,128,0.08)":"rgba(99,102,241,0.05)",border:`1px solid ${h.doneToday?"rgba(74,222,128,0.3)":"rgba(99,102,241,0.15)"}`,cursor:"pointer"}} onClick={()=>toggleHabit(h.id)}>
+                <div style={{width:26,height:26,borderRadius:8,border:h.doneToday?"2px solid #4ade80":"2px solid rgba(99,102,241,0.4)",display:"flex",alignItems:"center",justifyContent:"center",background:h.doneToday?"#4ade80":"none",color:h.doneToday?"#020617":"white",fontSize:14,flexShrink:0}}>{h.doneToday?"✓":""}</div>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:13}}>{h.title}</div>
+                  <div style={{fontSize:10,color:"#f59e0b",marginTop:2}}>🔥 {h.streak} day streak • +20 XP</div>
+                </div>
+                <button style={delBtn} onClick={e=>{e.stopPropagation();setHabits(p=>p.filter(x=>x.id!==h.id));}}>✕</button>
+              </div>
+            ))}
+          </div>
+          <div style={card}>
+            <div style={lbl}>➕ HABIT ADD KARO</div>
+            <div style={{display:"flex",gap:8}}>
+              <input style={{...inp,flex:1}} placeholder="Habit title..." value={nH} onChange={e=>setNH(e.target.value)}/>
+              <button style={{...btn(),padding:"10px 14px"}} onClick={()=>{if(!nH.trim())return;setHabits(p=>[...p,{id:Date.now(),title:nH.trim(),streak:0,doneToday:false}]);setNH("");showToast("✅ Habit add!");}}> + </button>
+            </div>
+          </div>
+        </>}
+
+        {/* INCOME */}
+        {tab==="income"&&<>
+          <div style={card}>
+            <div style={lbl}>💰 INCOME TRACKER</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <div style={{textAlign:"center",padding:12,background:"rgba(74,222,128,0.07)",borderRadius:12,border:"1px solid rgba(74,222,128,0.2)"}}>
+                <div style={{fontSize:10,color:"#4ade80",letterSpacing:2,marginBottom:4}}>TOTAL</div>
+                <div style={{fontSize:18,fontWeight:"bold",color:"#4ade80"}}>₹{totalIncome.toLocaleString('en-IN')}</div>
+              </div>
+              <div style={{textAlign:"center",padding:12,background:"rgba(99,102,241,0.07)",borderRadius:12,border:"1px solid rgba(99,102,241,0.2)"}}>
+                <div style={{fontSize:10,color:"#a78bfa",letterSpacing:2,marginBottom:4}}>ENTRIES</div>
+                <div style={{fontSize:18,fontWeight:"bold",color:"#a78bfa"}}>{income.length}</div>
+              </div>
+            </div>
+          </div>
+          <div style={card}>
+            <div style={lbl}>➕ INCOME LOG KARO</div>
+            <input style={{...inp,marginBottom:8}} placeholder="Source (Freelance, Job...)" value={nI.source} onChange={e=>setNI(p=>({...p,source:e.target.value}))}/>
+            <input style={{...inp,marginBottom:8}} type="number" placeholder="Amount (₹)" value={nI.amount} onChange={e=>setNI(p=>({...p,amount:e.target.value}))}/>
+            <input style={{...inp,marginBottom:10}} placeholder="Note (optional)" value={nI.note} onChange={e=>setNI(p=>({...p,note:e.target.value}))}/>
+            <button style={{...btn(),width:"100%"}} onClick={addIncomeEntry}>💰 Log Income (+50 XP)</button>
+          </div>
+          <div style={card}>
+            <div style={lbl}>📋 HISTORY</div>
+            {income.length===0&&<div style={{textAlign:"center",color:"#475569",padding:20}}>Koi income nahi logged.</div>}
+            {income.slice(0,10).map(e=>(
+              <div key={e.id} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",borderRadius:10,marginBottom:8,background:"rgba(74,222,128,0.05)",border:"1px solid rgba(74,222,128,0.15)"}}>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:13,color:"#4ade80",fontWeight:"bold"}}>₹{e.amount.toLocaleString('en-IN')} — {e.source}</div>
+                  <div style={{fontSize:10,color:"#64748b"}}>{e.date}{e.note?` • ${e.note}`:""}</div>
+                </div>
+                <button style={delBtn} onClick={()=>setIncome(p=>p.filter(x=>x.id!==e.id))}>✕</button>
+              </div>
+            ))}
+          </div>
+        </>}
+
+        {/* MORE */}
+        {tab==="more"&&<>
+          <div style={{display:"flex",gap:8,marginBottom:14}}>
+            {[{id:"sleep",icon:"😴",lbl:"Sleep"},{id:"goals",icon:"🎯",lbl:"Goals"},{id:"notif",icon:"🔔",lbl:"Notifs"},{id:"ranks",icon:"🏅",lbl:"Ranks"}].map(t=>(
+              <button key={t.id} style={{flex:1,padding:"8px 4px",borderRadius:10,border:`1px solid ${moreTab===t.id?"rgba(99,102,241,0.6)":"rgba(99,102,241,0.2)"}`,background:moreTab===t.id?"rgba(99,102,241,0.15)":"rgba(99,102,241,0.04)",color:moreTab===t.id?"#a78bfa":"#64748b",cursor:"pointer",fontSize:10}} onClick={()=>setMoreTab(t.id)}>
+                <div style={{fontSize:16}}>{t.icon}</div><div>{t.lbl}</div>
+              </button>
+            ))}
+          </div>
+
+          {moreTab==="sleep"&&<>
+            <div style={card}>
+              <div style={lbl}>😴 SLEEP LOGGER</div>
+              <div style={{display:"flex",gap:8,marginBottom:10}}>
+                <input style={{...inp,flex:1}} type="number" placeholder="Hours" min={1} max={12} value={nS.hours} onChange={e=>setNS(p=>({...p,hours:e.target.value}))}/>
+                <select style={sel} value={nS.quality} onChange={e=>setNS(p=>({...p,quality:e.target.value}))}>
+                  <option>Great</option><option>Good</option><option>Okay</option><option>Bad</option>
+                </select>
+              </div>
+              <button style={{...btn(),width:"100%"}} onClick={addSleepLog}>😴 Log Sleep</button>
+            </div>
+            <div style={card}>
+              <div style={lbl}>📋 SLEEP HISTORY</div>
+              {sleepLogs.length===0&&<div style={{textAlign:"center",color:"#475569",padding:20}}>Koi sleep log nahi.</div>}
+              {sleepLogs.slice(0,7).map(s=>(
+                <div key={s.id} style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderRadius:10,marginBottom:6,background:"rgba(96,165,250,0.06)",border:"1px solid rgba(96,165,250,0.15)"}}>
+                  <span><span style={{fontSize:13,color:"#60a5fa",fontWeight:"bold"}}>{s.hours}h</span><span style={{fontSize:11,color:"#94a3b8",marginLeft:8}}>{s.quality}</span></span>
+                  <span style={{fontSize:11,color:"#64748b"}}>{s.date}</span>
+                </div>
+              ))}
+            </div>
+          </>}
+
+          {moreTab==="goals"&&<>
+            <div style={card}>
+              <div style={lbl}>🎯 GOALS</div>
+              {goals.length===0&&<div style={{textAlign:"center",color:"#475569",padding:20}}>Koi goal nahi.</div>}
+              {goals.map(g=>{
+                const pct=Math.min((g.current/g.target)*100,100);
+                return(
+                  <div key={g.id} style={{padding:12,borderRadius:12,marginBottom:10,background:g.done?"rgba(74,222,128,0.07)":"rgba(99,102,241,0.05)",border:`1px solid ${g.done?"rgba(74,222,128,0.3)":"rgba(99,102,241,0.2)"}`}}>
+                    <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                      <div style={{fontSize:13,fontWeight:"bold"}}>{g.title} {g.done?"🏆":""}</div>
+                      <button style={delBtn} onClick={()=>setGoals(p=>p.filter(x=>x.id!==g.id))}>✕</button>
+                    </div>
+                    <div style={{fontSize:11,color:"#94a3b8",marginBottom:8}}>{g.current} / {g.target} {g.unit}</div>
+                    <div style={{...xpBar,marginTop:0,marginBottom:g.done?0:8}}>
+                      <div style={xpFill(pct,g.done?"linear-gradient(90deg,#4ade80,#60a5fa)":undefined)}/>
+                    </div>
+                    {!g.done&&<input style={{...inp,padding:"7px 10px",fontSize:12,marginTop:8}} type="number" placeholder="Update progress..." onChange={e=>updateGoal(g.id,e.target.value)}/>}
+                  </div>
+                );
+              })}
+            </div>
+            <div style={card}>
+              <div style={lbl}>➕ GOAL SET KARO</div>
+              <input style={{...inp,marginBottom:8}} placeholder="Goal (e.g. 1 lakh earn karna 💰)" value={nG.title} onChange={e=>setNG(p=>({...p,title:e.target.value}))}/>
+              <div style={{display:"flex",gap:8,marginBottom:10}}>
+                <input style={{...inp,flex:1}} type="number" placeholder="Target" value={nG.target} onChange={e=>setNG(p=>({...p,target:e.target.value}))}/>
+                <input style={{...inp,flex:1}} placeholder="Unit (₹,km...)" value={nG.unit} onChange={e=>setNG(p=>({...p,unit:e.target.value}))}/>
+              </div>
+              <button style={{...btn(),width:"100%"}} onClick={addGoal}>🎯 Set Goal (+200 XP on complete!)</button>
+            </div>
+          </>}
+
+          {moreTab==="notif"&&<>
+            <div style={card}>
+              <div style={lbl}>🔔 NOTIFICATIONS</div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+                <span style={{fontSize:13}}>Enable Notifications</span>
+                <div style={{width:44,height:24,borderRadius:12,background:notifCfg.enabled?"#6366f1":"rgba(99,102,241,0.2)",cursor:"pointer",position:"relative"}} onClick={()=>setNotifCfg(p=>({...p,enabled:!p.enabled}))}>
+                  <div style={{width:20,height:20,borderRadius:10,background:"white",position:"absolute",top:2,left:notifCfg.enabled?22:2,transition:"left 0.2s"}}/>
+                </div>
+              </div>
+              {[{key:"morningTime",icon:"☀️",lbl:"MORNING MOTIVATION"},{key:"questTime",icon:"📜",lbl:"QUEST REMINDER"},{key:"streakTime",icon:"🔥",lbl:"STREAK DANGER"}].map(n=>(
+                <div key={n.key} style={{marginBottom:10}}>
+                  <div style={{fontSize:10,color:"#64748b",marginBottom:4}}>{n.icon} {n.lbl}</div>
+                  <input style={inp} type="time" value={notifCfg[n.key]} onChange={e=>setNotifCfg(p=>({...p,[n.key]:e.target.value}))}/>
+                </div>
+              ))}
+              <button style={{...btn(),width:"100%",marginTop:4}} onClick={()=>saveNotifCfg(notifCfg)}>🔔 Save & Activate</button>
+            </div>
+            <div style={{...card,border:"1px solid rgba(244,63,94,0.25)",background:"rgba(244,63,94,0.04)"}}>
+              <div style={{fontSize:10,color:"#f43f5e",letterSpacing:2,marginBottom:10}}>🔴 PUNISHMENT SYSTEM</div>
+              <div style={{fontSize:12,color:"#94a3b8",lineHeight:1.9}}>
+                Agar raat ko quests incomplete rahe:<br/>
+                🔴 Har missed quest = <span style={{color:"#f43f5e",fontWeight:"bold"}}>-50 XP</span><br/>
+                📱 Push notification aayega<br/>
+                😤 Red penalty screen dikhega<br/>
+                ⚠️ App dobara khologe toh bhi penalty!<br/>
+                <br/>
+                <span style={{color:"#f59e0b"}}>⚡ Isko avoid karne ka ek hi rasta — quests complete karo!</span>
+              </div>
+            </div>
+          </>}
+
+          {moreTab==="ranks"&&<>
+            <div style={card}>
+              <div style={lbl}>🏅 RANK ROADMAP</div>
+              {RANKS.map(r=>{
+                const unlocked=xp>=r.minXP;const isCur=rank.rank===r.rank;
+                return(
+                  <div key={r.rank} style={{display:"flex",alignItems:"center",gap:12,marginBottom:14,opacity:unlocked?1:0.35}}>
+                    <div style={{width:40,height:40,borderRadius:10,border:`2px solid ${r.color}`,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:"bold",fontSize:16,color:r.color,boxShadow:isCur?`0 0 16px ${r.glow}`:"none",background:isCur?`${r.color}18`:"none"}}>{r.rank}</div>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:13,color:r.color,fontWeight:isCur?"bold":"normal"}}>Rank {r.rank} {isCur?"← YOU":""}</div>
+                      <div style={{fontSize:11,color:"#64748b"}}>{r.minXP.toLocaleString()} XP{!unlocked&&nextRank?.rank===r.rank?` (${r.minXP-xp} baki)`:""}</div>
+                    </div>
+                    {unlocked&&<span style={{color:"#4ade80",fontSize:12}}>✓</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </>}
+        </>}
+
+      </div>
+
+      {/* NAV */}
+      <nav style={{position:"fixed",bottom:0,left:0,right:0,display:"flex",background:"rgba(2,6,23,0.97)",borderTop:"1px solid rgba(99,102,241,0.25)",backdropFilter:"blur(20px)",zIndex:100}}>
+        {navItems.map(n=>(
+          <button key={n.id} style={{flex:1,padding:"12px 4px 10px",background:"none",border:"none",cursor:"pointer",color:tab===n.id?"#a78bfa":"#475569",fontSize:9,letterSpacing:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}} onClick={()=>setTab(n.id)}>
+            <span style={{fontSize:20}}>{n.icon}</span><span>{n.lbl}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
